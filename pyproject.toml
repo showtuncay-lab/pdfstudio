@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdfstudio"
+version = "0.6.0"
+description = "Hizli, yerel PDF goruntuleyici/duzenleyici (Acrobat alternatifi) - Asama 4"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6-Essentials>=6.6",
+    "PyMuPDF>=1.24",
+    "pdf2docx>=0.5.8",
+    "openpyxl>=3.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "python-docx"]
+windows = ["pywin32>=306"]   # Word/Excel/PowerPoint -> PDF icin Microsoft Office (COM)
+
+[project.scripts]
+pdfstudio = "pdfstudio.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pdfstudio = ["assets/fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
