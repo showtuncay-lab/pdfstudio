@@ -122,7 +122,7 @@ def test_crash_replays_edits(app, win, monkeypatch):
     win.rotate(90)
     assert pump(app, lambda: len(win.client._oplog) == 2)
     pid = win.client._sp._proc.pid
-    os.kill(pid, signal.SIGKILL)
+    os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
     assert pump(app, lambda: bool(msgs), timeout=20)
     assert "2 düzenleme geri yüklendi" in msgs[-1]
     assert win.view.page_count == 7 and win._dirty
