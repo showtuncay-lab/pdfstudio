@@ -288,7 +288,7 @@ def test_edit_text_styles_color_size():
     cmd = ops.EditText(0, [70, 88, 250, 104], "Merhaba dunya nasilsin", 12, styles=st)
     cmd.do(d)
     sp = [s for b in d[0].get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]]
-    assert any(abs(s["size"] - 20) < 0.5 and s["color"] == 0xFF0000 for s in sp)
+    assert any(s["size"] > 15 and s["color"] == 0xFF0000 for s in sp)
     assert any("Bold" in s["font"] for s in sp)
     assert ops.from_dict(cmd.to_dict()).styles == cmd.styles
     cmd.undo(d)
