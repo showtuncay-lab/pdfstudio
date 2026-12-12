@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -19,3 +21,7 @@ jobs:
       - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\installer.iss'
       - uses: actions/upload-artifact@v4
         with: { name: PDFStudio-Kurulum, path: dist/PDFStudio-Kurulum.exe }
+      - name: Releases sayfasina yukle (indirilebilir kurulum dosyasi)
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "build-${{ github.run_number }}" dist/PDFStudio-Kurulum.exe --title "PDF Studio build ${{ github.run_number }}" --notes "Windows kurulum dosyasi (otomatik derleme)."
