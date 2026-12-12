@@ -77,6 +77,29 @@ def find_textblock(page, x, y, pad=2.0):
         by0 = min(ln["bbox"][1] for ln in lines)
         bx1 = max(ln["bbox"][2] for ln in lines)
         by1 = max(ln["bbox"][3] for ln in lines)
+    # Ayni satirda yan yana duran ayri sutun metinleri tek blokta gelebilir: tiklanana en yakin olani sec.
+    def _row_pick(ls):
+        out = []
+        for ln in ls:
+            hh = ln["bbox"][3] - ln["bbox"][1]
+            mates = [m for m in ls if m is not ln
+                     and min(m["bbox"][3], ln["bbox"][3]) - max(m["bbox"][1], ln["bbox"][1]) > 0.5 * hh
+                     and (m["bbox"][0] - ln["bbox"][2] > hh or ln["bbox"][0] - m["bbox"][2] > hh)]
+            if not mates:
+                out.append(ln)
+                continue
+            def dx(l):
+                return 0 if l["bbox"][0] - pad <= x <= l["bbox"][2] + pad else min(abs(x - l["bbox"][0]), abs(x - l["bbox"][2]))
+            if all(dx(ln) <= dx(m) for m in mates):
+                out.append(ln)
+        return out
+    rows = _row_pick(lines)
+    if rows and len(rows) < len(lines):
+        lines = rows
+        bx0 = min(ln["bbox"][0] for ln in lines)
+        by0 = min(ln["bbox"][1] for ln in lines)
+        bx1 = max(ln["bbox"][2] for ln in lines)
+        by1 = max(ln["bbox"][3] for ln in lines)
     width = max(1e-3, bx1 - bx0)
     # Blok birden fazla paragraf/madde iceriyorsa tiklanan paragrafi ayir:
     # kisa biten satirdan veya buyuk bosluktan sonra yeni paragraf baslar.
@@ -107,6 +130,16 @@ def find_textblock(page, x, y, pad=2.0):
         # tek satir paragrafta "kisa" olcutu anlamsiz: genislik kendisi
     # Devam satiri ayri PDF blogu olarak gelebilir (ayni sol hiza, ayni boyut, kucuk bosluk,
     # kucuk harfle devam): bunlari ayni paragrafa kat.
+    def _isbold(sp):
+        f = sp["font"].lower()
+        return bool(sp["flags"] & 16) or any(k in f for k in ("bold", "black", "heavy", "semibold", "demi"))
+
+    def _lbold(ln):
+        return any(_isbold(sp) for sp in ln["spans"] if sp["text"].strip())
+
+    def _lcol(ln):
+        return next((sp["color"] for sp in ln["spans"] if sp["text"].strip()), 0)
+
     def _ltxt(ln):
         return "".join(sp["text"] for sp in ln["spans"])
 
@@ -125,6 +158,7 @@ def find_textblock(page, x, y, pad=2.0):
                 n = _ltxt(f).lstrip()
                 if (n and n[0].islower() and abs(f["bbox"][0] - lines[0]["bbox"][0]) <= 2
                         and abs(max(sp["size"] for sp in f["spans"]) - sz0) < 0.6
+                        and _lbold(f) == _lbold(lines[-1]) and _lcol(f) == _lcol(lines[-1])
                         and -1 <= f["bbox"][1] - lines[-1]["bbox"][3] <= 1.2 * sz0):
                     hit = b
                     break
@@ -143,6 +177,7 @@ def find_textblock(page, x, y, pad=2.0):
                 t = _ltxt(l).rstrip()
                 if (t and t[-1] not in ".:;!?" and abs(l["bbox"][0] - lines[0]["bbox"][0]) <= 2
                         and abs(max(sp["size"] for sp in l["spans"]) - sz0) < 0.6
+                        and _lbold(l) == _lbold(lines[0]) and _lcol(l) == _lcol(lines[0])
                         and -1 <= lines[0]["bbox"][1] - l["bbox"][3] <= 1.2 * sz0):
                     hit = b
                     break
@@ -161,8 +196,18 @@ def find_textblock(page, x, y, pad=2.0):
     for i, ln in enumerate(lines):
         t = "".join(s["text"] for s in ln["spans"]).rstrip()
         parts.append(t)
-    text = ""
+    text, runs = "", []
     for i, t in enumerate(parts):
+        off, cnt = len(text), 0
+        for sp in lines[i]["spans"]:
+            seg = sp["text"]
+            take = max(0, min(len(seg), len(t) - cnt))
+            if take and _isbold(sp) and seg[:take].strip():
+                if runs and runs[-1][1] == off + cnt:
+                    runs[-1][1] = off + cnt + take
+                else:
+                    runs.append([off + cnt, off + cnt + take])
+            cnt += len(seg)
         text += t
         if i < len(parts) - 1:
             lw = lines[i]["bbox"][2] - lines[i]["bbox"][0]
@@ -190,7 +235,7 @@ def find_textblock(page, x, y, pad=2.0):
             align = 2
     mixed = len(weight) > 1
     return {"bbox": (bx0, by0, bx1, by1), "text": text, "size": size, "color": rgb, "bold": bold,
-            "align": align, "mixed": mixed, "font": lines[0]["spans"][0]["font"]}
+            "align": align, "mixed": mixed, "font": lines[0]["spans"][0]["font"], "runs": runs}
 
 
 class _State:

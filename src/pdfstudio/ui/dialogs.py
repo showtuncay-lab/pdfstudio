@@ -4,8 +4,8 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import (QAbstractItemView, QTextEdit, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QProgressDialog,
                                QPlainTextEdit, QPushButton, QRadioButton, QSpinBox, QVBoxLayout, QWidget)
 
@@ -280,9 +280,10 @@ class TextEditDialog(_Base):
         super().__init__(parent, "Metni düzenle")
         self.setMinimumWidth(560)
         self.info = info
-        self.edit = QPlainTextEdit(info["text"])
+        self.edit = QTextEdit()
+        self.edit.setAcceptRichText(False)
         self.edit.setMinimumHeight(150)
-        self.root.addWidget(QLabel("Metin (satır sonu = Enter):"))
+        self.root.addWidget(QLabel("Metin (satır sonu = Enter). Kalın yapmak için kelimeyi seçip \"Kalın\" kutusunu işaretleyin:"))
         self.root.addWidget(self.edit)
         form = QFormLayout()
         self.size = QDoubleSpinBox()
@@ -291,9 +292,12 @@ class TextEditDialog(_Base):
         self.size.setValue(round(info["size"], 1))
         self.size.setSuffix(" pt")
         form.addRow("Yazı boyutu:", self.size)
-        self.bold = QCheckBox("Kalın")
-        self.bold.setChecked(bool(info["bold"]))
+        self.bold = QCheckBox("Kalın (seçili kelimeler; seçim yoksa tüm metin)")
         form.addRow("", self.bold)
+        self._fill(info)
+        self.edit.selectionChanged.connect(self._sync_bold)
+        self.edit.cursorPositionChanged.connect(self._sync_bold)
+        self.bold.clicked.connect(self._toggle_bold)
         self.align = QComboBox()
         self.align.addItems(["Sola", "Ortaya", "Sağa"])
         self.align.setCurrentIndex(int(info["align"]))
@@ -307,12 +311,71 @@ class TextEditDialog(_Base):
         self.root.addLayout(form)
         note = "Yazı tipi: gömülü Inter kullanılır (Türkçe karakterler dahil). Orijinal yazı tipi birebir korunmaz."
         if info.get("mixed"):
-            note += "\nBu blokta birden fazla stil var; hepsi tek stile indirgenecek."
+            note += "\nBu blokta birden fazla boyut/renk var; boyut ve renk tek stile indirgenir (kalın korunur)."
         lab = QLabel(note)
         lab.setStyleSheet("color:gray")
         lab.setWordWrap(True)
         self.root.addWidget(lab)
         self.finish_layout("Uygula")
+
+    @staticmethod
+    def _wfmt(bold):
+        f = QTextCharFormat()
+        f.setFontWeight(QFont.Weight.Bold if bold else QFont.Weight.Normal)
+        return f
+
+    def _fill(self, info):
+        text, runs = info["text"], info.get("runs") or []
+        if info["bold"]:
+            runs = [[0, len(text)]]
+        self.edit.setPlainText(text)
+        cur = QTextCursor(self.edit.document())
+        for a, b in runs:
+            cur.setPosition(max(0, min(a, len(text))))
+            cur.setPosition(max(0, min(b, len(text))), QTextCursor.MoveMode.KeepAnchor)
+            cur.mergeCharFormat(self._wfmt(True))
+        c0 = self.edit.textCursor()
+        c0.setPosition(0)
+        self.edit.setTextCursor(c0)
+        self._sync_bold()
+
+    def _sync_bold(self):
+        c = self.edit.textCursor()
+        if c.hasSelection():
+            doc, a, b = self.edit.document(), c.selectionStart(), c.selectionEnd()
+            on = all(self._is_bold_at(i) for i in range(a, b) if not doc.characterAt(i).isspace())
+        else:
+            on = self.edit.fontWeight() >= 600
+        self.bold.blockSignals(True)
+        self.bold.setChecked(bool(on))
+        self.bold.blockSignals(False)
+
+    def _is_bold_at(self, pos):
+        c = QTextCursor(self.edit.document())
+        c.setPosition(pos + 1)
+        return c.charFormat().fontWeight() >= 600
+
+    def _toggle_bold(self, checked):
+        c = self.edit.textCursor()
+        if not c.hasSelection():
+            c.select(QTextCursor.SelectionType.Document)
+        c.mergeCharFormat(self._wfmt(checked))
+        self._sync_bold()
+
+    def _runs(self):
+        text = self.edit.toPlainText()
+        flags = [self._is_bold_at(i) for i in range(len(text))]
+        runs, i = [], 0
+        while i < len(text):
+            if flags[i]:
+                j = i
+                while j < len(text) and flags[j]:
+                    j += 1
+                runs.append([i, j])
+                i = j
+            else:
+                i += 1
+        return text, runs, flags
 
     def _paint_color(self):
         c = self._color
@@ -327,7 +390,11 @@ class TextEditDialog(_Base):
 
     def params(self):
         c = self._color
-        return {"text": self.edit.toPlainText(), "size": self.size.value(), "bold": self.bold.isChecked(),
+        text, runs, flags = self._runs()
+        vis = [f for ch, f in zip(text, flags) if not ch.isspace()]
+        allb = bool(vis) and all(vis)
+        return {"text": text, "size": self.size.value(), "bold": allb,
+                "runs": [] if allb or not any(vis) else runs,
                 "align": self.align.currentIndex(), "color": [c.redF(), c.greenF(), c.blueF()]}
 
 

@@ -207,3 +207,16 @@ def test_server_crash_is_reported(server, sample_pdf):
     sp._proc.kill()
     col.wait("crashed")
     assert not sp.alive
+
+
+def test_textblock_same_row_columns_and_runs():
+    import pymupdf
+    from pdfstudio.core.server import find_textblock
+    d = pymupdf.open()
+    pg = d.new_page(width=600, height=300)
+    pg.insert_text((50, 100), "left column", fontsize=10)
+    pg.insert_text((300, 100), "right column", fontsize=10)
+    r = find_textblock(pg, 320, 97)
+    assert r and r["text"].strip() == "right column"
+    r = find_textblock(pg, 60, 97)
+    assert r and r["text"].strip() == "left column"

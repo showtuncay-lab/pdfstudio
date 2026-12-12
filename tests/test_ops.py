@@ -259,3 +259,19 @@ def test_add_text_undo():
         h.do(ops.AddText(0, 200, 100, "  "), d)
     with pytest.raises(ops.OpError):
         h.do(ops.AddText(0, 399, 100, "x"), d)
+
+
+def test_edit_text_mixed_bold_runs(tmp_path):
+    import pymupdf
+    from pdfstudio.core import ops
+    d = pymupdf.open()
+    pg = d.new_page()
+    pg.insert_text((72, 100), "Merhaba dunya nasilsin", fontsize=12)
+    cmd = ops.EditText(0, [70, 88, 250, 104], "Merhaba dunya nasilsin", 12, runs=[[0, 7]])
+    cmd.do(d)
+    fonts = {s["font"]: s["text"] for b in d[0].get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]}
+    assert any("Bold" in f and "Merhaba" in t for f, t in fonts.items())
+    assert any("Regular" in f and "dunya" in t for f, t in fonts.items())
+    cmd.undo(d)
+    assert "Merhaba" in d[0].get_text()
+    assert ops.from_dict(cmd.to_dict()).runs == [[0, 7]]
