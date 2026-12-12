@@ -805,8 +805,17 @@ class MainWindow(QMainWindow):
             return
         side = os.path.splitext(f)[0] + ".units.json"
         if not os.path.exists(side):
-            QMessageBox.warning(self, APP_NAME, "Yanındaki .units.json dosyası bulunamadı; TSV'yi aynı klasörde tutun.")
-            return
+            # Ad degismis olabilir: ayni klasordeki tek .units.json'u kullan, yoksa kullaniciya sor
+            folder = os.path.dirname(f)
+            cands = [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".units.json")]
+            if len(cands) == 1:
+                side = cands[0]
+            else:
+                side, _ = QFileDialog.getOpenFileName(
+                    self, "Dışa aktarırken oluşan .units.json dosyasını seçin", self._dir(),
+                    "Birim dosyası (*.units.json);;Tümü (*)")
+                if not side:
+                    return
         meta = json.load(open(side, encoding="utf-8"))
         trs = import_tsv(f)
         self._tr_review(meta["units"], trs, [], meta["out"])
