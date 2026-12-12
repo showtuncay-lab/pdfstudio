@@ -33,4 +33,5 @@ jobs:
       - name: Releases sayfasina yukle (indirilebilir kurulum dosyasi)
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "build-${{ github.run_number }}" dist/PDFStudio-Kurulum.exe dist/PDFStudio-Tasinabilir.zip --title "PDF Studio ${{ env.APPVER }}" --notes "Surum ${{ env.APPVER }}. Kurulum: PDFStudio-Kurulum.exe. Kurulumsuz: PDFStudio-Tasinabilir.zip (klasore cikar, PDFStudio.exe calistir)."
+        run: |
+          gh release create "build-${{ github.run_number }}" dist/PDFStudio-Kurulum.exe dist/PDFStudio-Tasinabilir.zip --title "PDF Studio ${{ env.APPVER }}" --notes "Surum ${{ env.APPVER }} - Kurulum: PDFStudio-Kurulum.exe - Kurulumsuz: PDFStudio-Tasinabilir.zip (klasore cikar, PDFStudio.exe calistir)"
