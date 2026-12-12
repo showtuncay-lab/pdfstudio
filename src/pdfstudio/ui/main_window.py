@@ -817,10 +817,22 @@ class MainWindow(QMainWindow):
                 if not side:
                     return
         meta = json.load(open(side, encoding="utf-8"))
-        trs = import_tsv(f)
+        trs, info = import_tsv(f, valid_ids=[u["id"] for u in meta["units"]])
+        if not trs:
+            QMessageBox.warning(
+                self, APP_NAME,
+                f"Dosyadan {info['lines']} satır okundu ama hiçbirinin kimliği (ör. 0.12) .units.json ile eşleşmedi.\n\n"
+                "Satırların başındaki kimliği ve sekmeyi koruduğunuzdan, ve .units.json'un bu TSV'yi üreten "
+                "dışa aktarmaya ait olduğundan emin olun.\n\nİlk anlaşılmayan satırlar:\n" + "\n".join(info["bad"]))
+            return
+        if info["bad"]:
+            QMessageBox.information(self, APP_NAME, f"{len(info['bad'])}+ satır anlaşılamadı ve atlandı; örnek:\n" + "\n".join(info["bad"]))
         self._tr_review(meta["units"], trs, [], meta["out"])
 
     def _tr_review(self, units, trs, warns, out):
+        if not trs:
+            QMessageBox.information(self, APP_NAME, "Yazılacak çeviri yok (çevrilecek metin bulunamadı veya hepsi atlandı).")
+            return
         d = ReviewDialog(self, units, trs, warns)
         if d.exec():
             final = d.result_translations()

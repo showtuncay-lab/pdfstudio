@@ -130,12 +130,58 @@ def export_tsv(units, path, only_translatable=True, keep=DEFAULT_KEEP):
             f.write(f"{u['id']}\t{u['text'].replace(chr(10), chr(92) + 'n')}\n")
 
 
-def import_tsv(path) -> dict[str, str]:
-    out = {}
-    for line in open(path, encoding="utf-8"):
-        line = line.rstrip("\n")
+def _read_text(path) -> str:
+    raw = open(path, "rb").read()
+    for enc in ("utf-8-sig", "utf-16"):
+        try:
+            if enc == "utf-16" and not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+                continue
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("cp1254", errors="replace")          # Windows Turkce (Notepad/Excel "ANSI")
+
+
+_ID_LINE = re.compile(r"^\s*[\"']?(\d+\.\d+(?:\+\d+\.\d+)*)[\"']?[\s:;,|\-]+(.*)$")
+
+
+def import_tsv(path, valid_ids=None):
+    """Cevrilmis TSV'yi oku. Toleransli: BOM/UTF-16/ANSI, sekme yerine bosluk, tirnak, 'docno.' on eki.
+
+    Donus: (ceviriler {id: metin}, bilgi {"lines": n, "bad": [ornek satirlar]}).
+    """
+    out, bad, n = {}, [], 0
+    valid = set(valid_ids) if valid_ids is not None else None
+
+    def norm(key):
+        key = key.strip().strip("\"'").strip()
+        if valid is None:
+            return key
+        parts = key.split("+")
+        if all(p in valid for p in parts):
+            return key
+        short = ["\.".join(p.split(".")[-2:]) if p.count(".") >= 2 else p for p in parts]
+        short = [".".join(p.split(".")[-2:]) for p in parts]
+        return "+".join(short) if all(p in valid for p in short) else None
+
+    for line in _read_text(path).splitlines():
         if not line.strip():
             continue
-        key, _, text = line.partition("\t")
-        out[key.strip()] = text.replace("\\n", "\n")
-    return out
+        n += 1
+        key = text = None
+        if "\t" in line:
+            k, _, t = line.partition("\t")
+            key, text = norm(k), t
+        if key is None:
+            m = _ID_LINE.match(line)
+            if m:
+                key, text = norm(m.group(1)), m.group(2)
+        if key is None:
+            if len(bad) < 3:
+                bad.append(line[:80])
+            continue
+        text = text.strip()
+        if len(text) >= 2 and text[0] == text[-1] == '"':
+            text = text[1:-1].replace('""', '"')
+        out[key] = text.replace("\\n", "\n")
+    return out, {"lines": n, "bad": bad}

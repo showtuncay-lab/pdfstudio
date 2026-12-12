@@ -109,7 +109,7 @@ def test_tsv_roundtrip(tmp_path):
     us = extract(make_doc())
     p = str(tmp_path / "t.tsv")
     export_tsv(us, p)
-    d = import_tsv(p)
+    d, _ = import_tsv(p)
     assert d and all("VIS-A2T200" != v for v in d.values())
 
 
@@ -124,3 +124,20 @@ def test_jobs_extract_apply_roundtrip(tmp_path):
     t = pymupdf.open(out)[0].get_text()
     assert "Türkçe şğıİ" in t and "Hello world" not in t and "VIS-A2T200" in t
     assert d[0].get_text().count("Hello world") == 1       # kaynak belge degismedi
+
+
+def test_import_tsv_tolerant(tmp_path):
+    ids = ["0.0", "0.1", "1.0", "1.1+1.2"]
+    p = tmp_path / "t.tsv"
+    # BOM + CRLF + bosluk ayiracli satir + tirnakli + docno on ekli + cop satir
+    p.write_bytes("\ufeff0.0\tMerhaba\r\n0.1 Dünya şğı\r\n\"1.0\"\t\"Tırnaklı \"\"x\"\"\"\r\n9.1.1\tYok\r\nçöp satır\r\n".encode("utf-8"))
+    out, info = import_tsv(str(p), valid_ids=ids)
+    assert out["0.0"] == "Merhaba" and out["0.1"] == "Dünya şğı" and out["1.0"] == 'Tırnaklı "x"'
+    assert info["bad"] and "çöp" in info["bad"][0] or "9.1.1" in info["bad"][0]
+    q = tmp_path / "u.tsv"                                   # ANSI (cp1254) + 3 parcali kimlik
+    q.write_bytes("0.0.1\tİyi şey\n".encode("cp1254"))
+    out, _ = import_tsv(str(q), valid_ids=ids)
+    assert out == {"0.1": "İyi şey"}
+    r = tmp_path / "v.tsv"                                   # UTF-16
+    r.write_bytes("0.0\tÇok güzel\n".encode("utf-16"))
+    assert import_tsv(str(r), valid_ids=ids)[0] == {"0.0": "Çok güzel"}
