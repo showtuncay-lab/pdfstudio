@@ -331,8 +331,9 @@ class EditText(_PageSnapshotCommand):
     type = "edit_text"
     label = "Metni düzenle"
 
-    def __init__(self, page, bbox, text, size, color=(0, 0, 0), bold=False, align=0, rect=None, runs=None):
+    def __init__(self, page, bbox, text, size, color=(0, 0, 0), bold=False, align=0, rect=None, runs=None, styles=None):
         self.page = int(page)
+        self.styles = [[int(a), int(b), bool(bo), [float(c) for c in col], float(sz)] for a, b, bo, col, sz in (styles or [])]
         self.runs = [[int(a), int(b)] for a, b in (runs or [])]   # kalin karakter araliklari [bas, son)
         self.bbox = [float(v) for v in bbox]
         self.text = str(text)
@@ -368,11 +369,12 @@ class EditText(_PageSnapshotCommand):
         text = self.text.strip("\n")
         if not text.strip():
             return                                    # bos metin = metni sil
-        if self.runs and not self.bold:
+        if self.styles or (self.runs and not self.bold):
             lead = len(self.text) - len(self.text.lstrip("\n"))
-            mask = _runs_mask(self.text, self.runs)[lead:lead + len(text)]
-            self.used_size = _write_mixed(pg, pymupdf.Rect(*self.rect), text, mask, self.size,
-                                          tuple(self.color), self.align)
+            base = (self.bold, tuple(self.color), self.size)
+            sty = _char_styles(self.text, base, None if self.styles else self.runs, self.styles)
+            sty = sty[lead:lead + len(text)]
+            self.used_size = _write_mixed(pg, pymupdf.Rect(*self.rect), text, sty, self.align)
             return
         name, path = FONTS[self.bold]
         pg.insert_font(fontname=name, fontfile=path)
@@ -409,7 +411,7 @@ class EditText(_PageSnapshotCommand):
 
     def to_dict(self):
         return {"type": self.type, "page": self.page, "bbox": self.bbox, "text": self.text, "size": self.size,
-                "color": self.color, "bold": self.bold, "align": self.align, "rect": self.rect, "runs": self.runs}
+                "color": self.color, "bold": self.bold, "align": self.align, "rect": self.rect, "runs": self.runs, "styles": self.styles}
 
     def hint_do(self):
         return [self.page]
@@ -417,12 +419,18 @@ class EditText(_PageSnapshotCommand):
     hint_undo = hint_do
 
 
-def _runs_mask(text, runs):
-    m = [False] * len(text)
-    for a, b in runs:
+def _char_styles(text, base, runs=None, styles=None):
+    """Her karakter icin (kalin, renk, boyut). base=(bold, color, size). styles: [[bas, son, kalin, renk, boyut]]."""
+    out = [base] * len(text)
+    for a, b in (runs or []):
         for i in range(max(0, a), min(len(text), b)):
-            m[i] = True
-    return m
+            out[i] = (True, out[i][1], out[i][2])
+    for st in (styles or []):
+        a, b, bo, col, sz = st
+        v = (bool(bo), tuple(float(c) for c in col), float(sz))
+        for i in range(max(0, int(a)), min(len(text), int(b))):
+            out[i] = v
+    return out
 
 
 _FONT_OBJ = {}
@@ -434,7 +442,7 @@ def _font(bold):
     return _FONT_OBJ[bold]
 
 
-def _mixed_tokens(text, mask):
+def _mixed_tokens(text, sty):
     toks, i, n = [], 0, len(text)
     while i < n:
         ch = text[i]
@@ -444,27 +452,34 @@ def _mixed_tokens(text, mask):
             j = i
             while j < n and text[j].isspace() and text[j] != "\n":
                 j += 1
-            toks.append(("s", [(text[i:j], mask[i])])); i = j; continue
+            toks.append(("s", [(text[i:j], sty[i])])); i = j; continue
         j, segs = i, []
         while j < n and not text[j].isspace():
             k = j
-            while k < n and not text[k].isspace() and mask[k] == mask[j]:
+            while k < n and not text[k].isspace() and sty[k] == sty[j]:
                 k += 1
-            segs.append((text[j:k], mask[j])); j = k
+            segs.append((text[j:k], sty[j])); j = k
         toks.append(("w", segs)); i = j
     return toks
 
 
-def _mixed_layout(toks, size, width):
+def _mixed_layout(toks, k, width):
+    """Satirlara boler. k = boyut carpani. Donus: [(ogeler, genislik, en_buyuk_boyut)]."""
     def wl(segs):
-        return sum(_font(b).text_length(t, fontsize=size) for t, b in segs)
+        return sum(_font(st[0]).text_length(t, fontsize=st[2] * k) for t, st in segs)
+
+    def mx(items):
+        return max((st[2] * k for _, segs, _w in items for _t, st in segs), default=0.0)
     lines, cur, curw = [], [], 0.0
+    last = [10.0 * k]
 
     def push():
         nonlocal cur, curw
         while cur and cur[-1][0] == "s":
             curw -= cur[-1][2]; cur.pop()
-        lines.append((cur, curw)); cur, curw = [], 0.0
+        m = mx(cur) or last[0]
+        last[0] = m
+        lines.append((cur, curw, m)); cur, curw = [], 0.0
     for kind, segs in toks:
         if kind == "n":
             push(); continue
@@ -481,13 +496,14 @@ def _mixed_layout(toks, size, width):
     return lines
 
 
-def _write_mixed(pg, rect, text, mask, size, color, align):
-    """Kelime bazinda kalin/normal karisik metni kutuya yazar; kullanilan yazi boyutunu dondurur."""
-    toks = _mixed_tokens(text, mask)
+def _write_mixed(pg, rect, text, sty, align):
+    """Kelime/harf bazinda kalin, renk ve boyut karisik metni kutuya yazar. Donus: kullanilan olcek * temel boyut."""
+    toks = _mixed_tokens(text, sty)
+    base = max((st[2] for st in sty), default=10.0)
     tall = pymupdf.Rect(rect.x0, rect.y0, rect.x1, max(rect.y1, pg.rect.y1 - 6))
-    single = "\n" not in text and rect.height < size * 1.9
+    single = "\n" not in text and rect.height < base * 1.9
     if single:
-        need = _mixed_layout(toks, size, 1e6)[0][1] + 2
+        need = _mixed_layout(toks, 1.0, 1e6)[0][1] + 2
         if need > rect.width:
             lim0, lim1 = pg.rect.x0 + 6, pg.rect.x1 - 6
             extra = need - rect.width
@@ -498,28 +514,34 @@ def _write_mixed(pg, rect, text, mask, size, color, align):
                 rect.x0 = max(lim0, rect.x0 - extra)
             else:
                 rect.x1 = min(lim1, rect.x1 + extra)
-    tries, k = [], 0
-    while size * 0.95 ** k >= size * 0.6:
-        tries.append((rect, size * 0.95 ** k)); k += 1
-    tries += [(tall, size), (tall, size * 0.8), (tall, size * 0.6)]
-    for r, sz in tries:
-        lines = _mixed_layout(toks, sz, r.width)
-        if len(lines) * sz * 1.22 <= r.height + sz * 0.25:
+    tries, i = [], 0
+    while 0.95 ** i >= 0.6:
+        tries.append((rect, 0.95 ** i)); i += 1
+    tries += [(tall, 1.0), (tall, 0.8), (tall, 0.6)]
+    for r, k in tries:
+        lines = _mixed_layout(toks, k, r.width)
+        if sum(m * 1.22 for _, _, m in lines) <= r.height + base * k * 0.25:
             break
     else:
         raise OpError("Metin sayfaya sığmadı; metni kısaltın veya yazı boyutunu küçültün.")
-    tw = pymupdf.TextWriter(pg.rect)
+    writers = {}
     asc = _font(False).ascender
-    for li, (items, lw) in enumerate(lines):
+    top = r.y0
+    for items, lw, m in lines:
         x = r.x0 + ((r.width - lw) / 2 if align == 1 else (r.width - lw) if align == 2 else 0)
-        y = r.y0 + asc * sz + li * sz * 1.22
+        y = top + asc * m
         for _, segs, _w in items:
-            for t, b in segs:
+            for t, st in segs:
+                f, sz = _font(st[0]), st[2] * k
                 if t.strip():
-                    tw.append((x, y), t, font=_font(b), fontsize=sz)
-                x += _font(b).text_length(t, fontsize=sz)
-    tw.write_text(pg, color=color)
-    return sz
+                    tw = writers.setdefault(st[1], pymupdf.TextWriter(pg.rect))
+                    up = (m - sz) * 0.85 if t.strip() in ("®", "™", "℠") else 0.0   # ust simge
+                    tw.append((x, y - up), t, font=f, fontsize=sz)
+                x += f.text_length(t, fontsize=sz)
+        top += m * 1.22
+    for col, tw in writers.items():
+        tw.write_text(pg, color=col)
+    return base * k
 
 
 class AddText(_PageSnapshotCommand):

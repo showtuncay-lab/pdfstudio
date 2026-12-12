@@ -196,12 +196,21 @@ def find_textblock(page, x, y, pad=2.0):
     for i, ln in enumerate(lines):
         t = "".join(s["text"] for s in ln["spans"]).rstrip()
         parts.append(t)
-    text, runs = "", []
+    text, runs, styles = "", [], []
     for i, t in enumerate(parts):
         off, cnt = len(text), 0
         for sp in lines[i]["spans"]:
             seg = sp["text"]
             take = max(0, min(len(seg), len(t) - cnt))
+            if take:
+                col = sp["color"]
+                st = [off + cnt, off + cnt + take, _isbold(sp),
+                      [((col >> 16) & 255) / 255.0, ((col >> 8) & 255) / 255.0, (col & 255) / 255.0],
+                      round(sp["size"], 1)]
+                if styles and styles[-1][1] == st[0] and styles[-1][2:] == st[2:]:
+                    styles[-1][1] = st[1]
+                else:
+                    styles.append(st)
             if take and _isbold(sp) and seg[:take].strip():
                 if runs and runs[-1][1] == off + cnt:
                     runs[-1][1] = off + cnt + take
@@ -235,7 +244,8 @@ def find_textblock(page, x, y, pad=2.0):
             align = 2
     mixed = len(weight) > 1
     return {"bbox": (bx0, by0, bx1, by1), "text": text, "size": size, "color": rgb, "bold": bold,
-            "align": align, "mixed": mixed, "font": lines[0]["spans"][0]["font"], "runs": runs}
+            "align": align, "mixed": mixed, "font": lines[0]["spans"][0]["font"], "runs": runs,
+            "styles": styles}
 
 
 class _State:

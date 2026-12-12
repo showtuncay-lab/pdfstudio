@@ -275,3 +275,21 @@ def test_edit_text_mixed_bold_runs(tmp_path):
     cmd.undo(d)
     assert "Merhaba" in d[0].get_text()
     assert ops.from_dict(cmd.to_dict()).runs == [[0, 7]]
+
+
+def test_edit_text_styles_color_size():
+    import pymupdf
+    from pdfstudio.core import ops
+    d = pymupdf.open()
+    pg = d.new_page()
+    pg.insert_text((72, 100), "Merhaba dunya nasilsin", fontsize=12)
+    st = [[0, 7, True, [0, 0, 0], 12], [7, 8, False, [0, 0, 0], 12], [8, 13, False, [1, 0, 0], 20],
+          [13, 22, False, [0, 0, 0], 12]]
+    cmd = ops.EditText(0, [70, 88, 250, 104], "Merhaba dunya nasilsin", 12, styles=st)
+    cmd.do(d)
+    sp = [s for b in d[0].get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]]
+    assert any(abs(s["size"] - 20) < 0.5 and s["color"] == 0xFF0000 for s in sp)
+    assert any("Bold" in s["font"] for s in sp)
+    assert ops.from_dict(cmd.to_dict()).styles == cmd.styles
+    cmd.undo(d)
+    assert "Merhaba" in d[0].get_text()

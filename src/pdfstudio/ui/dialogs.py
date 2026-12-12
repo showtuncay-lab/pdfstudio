@@ -282,8 +282,9 @@ class TextEditDialog(_Base):
         self.info = info
         self.edit = QTextEdit()
         self.edit.setAcceptRichText(False)
+        self.edit.setStyleSheet("QTextEdit{background:#ffffff;}")   # PDF renkleri her temada okunsun
         self.edit.setMinimumHeight(150)
-        self.root.addWidget(QLabel("Metin (satır sonu = Enter). Kalın yapmak için kelimeyi seçip \"Kalın\" kutusunu işaretleyin:"))
+        self.root.addWidget(QLabel("Metin (satır sonu = Enter):"))
         self.root.addWidget(self.edit)
         form = QFormLayout()
         self.size = QDoubleSpinBox()
@@ -292,12 +293,8 @@ class TextEditDialog(_Base):
         self.size.setValue(round(info["size"], 1))
         self.size.setSuffix(" pt")
         form.addRow("Yazı boyutu:", self.size)
-        self.bold = QCheckBox("Kalın (seçili kelimeler; seçim yoksa tüm metin)")
+        self.bold = QCheckBox("Kalın")
         form.addRow("", self.bold)
-        self._fill(info)
-        self.edit.selectionChanged.connect(self._sync_bold)
-        self.edit.cursorPositionChanged.connect(self._sync_bold)
-        self.bold.clicked.connect(self._toggle_bold)
         self.align = QComboBox()
         self.align.addItems(["Sola", "Ortaya", "Sağa"])
         self.align.setCurrentIndex(int(info["align"]))
@@ -309,73 +306,93 @@ class TextEditDialog(_Base):
         self._paint_color()
         form.addRow("Renk:", self.color_btn)
         self.root.addLayout(form)
+        hint = QLabel("Biçimi (kalın, boyut, renk) yalnızca bir kısım için değiştirmek istiyorsanız önce o kelimeleri "
+                      "fareyle seçin. Seçim yoksa değişiklik tüm metne uygulanır.")
+        hint.setStyleSheet("color:gray")
+        hint.setWordWrap(True)
+        self.root.addWidget(hint)
         note = "Yazı tipi: gömülü Inter kullanılır (Türkçe karakterler dahil). Orijinal yazı tipi birebir korunmaz."
-        if info.get("mixed"):
-            note += "\nBu blokta birden fazla boyut/renk var; boyut ve renk tek stile indirgenir (kalın korunur)."
         lab = QLabel(note)
         lab.setStyleSheet("color:gray")
         lab.setWordWrap(True)
         self.root.addWidget(lab)
+        self._busy = False
+        self._fill(info)
+        self.edit.selectionChanged.connect(self._sync)
+        self.edit.cursorPositionChanged.connect(self._sync)
+        self.bold.clicked.connect(self._apply_fmt)
+        self.size.valueChanged.connect(self._apply_fmt)
         self.finish_layout("Uygula")
 
-    @staticmethod
-    def _wfmt(bold):
+    # ---- bicim: her karakterin kendi bicimi QTextEdit icinde tutulur ----
+    def _fmt(self, bold, color, size):
         f = QTextCharFormat()
         f.setFontWeight(QFont.Weight.Bold if bold else QFont.Weight.Normal)
+        f.setForeground(QColor.fromRgbF(*color))
+        f.setFontPointSize(max(1.0, float(size)))
         return f
 
     def _fill(self, info):
-        text, runs = info["text"], info.get("runs") or []
-        if info["bold"]:
-            runs = [[0, len(text)]]
+        text = info["text"]
+        base = (bool(info["bold"]), tuple(info["color"]), float(info["size"]))
         self.edit.setPlainText(text)
         cur = QTextCursor(self.edit.document())
-        for a, b in runs:
+        cur.select(QTextCursor.SelectionType.Document)
+        cur.setCharFormat(self._fmt(*base))
+        sts = info.get("styles")
+        if not sts:
+            sts = [[a, b, True, base[1], base[2]] for a, b in (info.get("runs") or [])]
+        if info["bold"]:
+            sts = [[a, b, True, c, z] for a, b, _bo, c, z in sts]
+        for a, b, bo, col, sz in sts:
             cur.setPosition(max(0, min(a, len(text))))
             cur.setPosition(max(0, min(b, len(text))), QTextCursor.MoveMode.KeepAnchor)
-            cur.mergeCharFormat(self._wfmt(True))
+            cur.setCharFormat(self._fmt(bo or base[0], col, sz))
         c0 = self.edit.textCursor()
         c0.setPosition(0)
         self.edit.setTextCursor(c0)
-        self._sync_bold()
+        self._sync()
 
-    def _sync_bold(self):
-        c = self.edit.textCursor()
-        if c.hasSelection():
-            doc, a, b = self.edit.document(), c.selectionStart(), c.selectionEnd()
-            on = all(self._is_bold_at(i) for i in range(a, b) if not doc.characterAt(i).isspace())
-        else:
-            on = self.edit.fontWeight() >= 600
-        self.bold.blockSignals(True)
-        self.bold.setChecked(bool(on))
-        self.bold.blockSignals(False)
-
-    def _is_bold_at(self, pos):
+    def _char_fmt(self, pos):
         c = QTextCursor(self.edit.document())
         c.setPosition(pos + 1)
-        return c.charFormat().fontWeight() >= 600
+        f = c.charFormat()
+        col = f.foreground().color() if f.foreground().style() != Qt.BrushStyle.NoBrush else self._color
+        return (f.fontWeight() >= 600, col, f.fontPointSize() or self.size.value())
 
-    def _toggle_bold(self, checked):
+    def _sync(self):
+        if self._busy:
+            return
+        c = self.edit.textCursor()
+        doc = self.edit.document()
+        n = doc.characterCount() - 1
+        if c.hasSelection():
+            idx = [i for i in range(c.selectionStart(), c.selectionEnd()) if not doc.characterAt(i).isspace()]
+        else:
+            pos = max(0, c.position() - 1) if c.position() > 0 else 0
+            idx = [min(pos, n - 1)] if n > 0 else []
+        if not idx:
+            return
+        fm = [self._char_fmt(i) for i in idx]
+        self._busy = True
+        self.bold.setChecked(all(f[0] for f in fm))
+        self.size.setValue(round(fm[0][2], 1))
+        self._color = QColor(fm[0][1])
+        self._paint_color()
+        self._busy = False
+
+    def _apply_fmt(self, *_):
+        """Kalin/boyut/renk degisikligini secime (yoksa tum metne) uygular."""
+        if self._busy:
+            return
         c = self.edit.textCursor()
         if not c.hasSelection():
             c.select(QTextCursor.SelectionType.Document)
-        c.mergeCharFormat(self._wfmt(checked))
-        self._sync_bold()
-
-    def _runs(self):
-        text = self.edit.toPlainText()
-        flags = [self._is_bold_at(i) for i in range(len(text))]
-        runs, i = [], 0
-        while i < len(text):
-            if flags[i]:
-                j = i
-                while j < len(text) and flags[j]:
-                    j += 1
-                runs.append([i, j])
-                i = j
-            else:
-                i += 1
-        return text, runs, flags
+        f = QTextCharFormat()
+        f.setFontWeight(QFont.Weight.Bold if self.bold.isChecked() else QFont.Weight.Normal)
+        f.setFontPointSize(self.size.value())
+        f.setForeground(self._color)
+        c.mergeCharFormat(f)
 
     def _paint_color(self):
         c = self._color
@@ -387,15 +404,28 @@ class TextEditDialog(_Base):
         if c.isValid():
             self._color = c
             self._paint_color()
+            self._apply_fmt()
 
     def params(self):
-        c = self._color
-        text, runs, flags = self._runs()
-        vis = [f for ch, f in zip(text, flags) if not ch.isspace()]
-        allb = bool(vis) and all(vis)
-        return {"text": text, "size": self.size.value(), "bold": allb,
-                "runs": [] if allb or not any(vis) else runs,
-                "align": self.align.currentIndex(), "color": [c.redF(), c.greenF(), c.blueF()]}
+        text = self.edit.toPlainText()
+        fm = [self._char_fmt(i) for i in range(len(text))]
+        key = lambda f: (bool(f[0]), (round(f[1].redF(), 4), round(f[1].greenF(), 4), round(f[1].blueF(), 4)), round(f[2], 1))
+        vis = [key(f) for ch, f in zip(text, fm) if not ch.isspace()]
+        uniq = set(vis)
+        base = max(uniq, key=vis.count) if uniq else (False, (0, 0, 0), self.size.value())
+        out = {"text": text, "size": base[2], "bold": base[0], "align": self.align.currentIndex(),
+               "color": list(base[1]), "styles": []}
+        if len(uniq) > 1:
+            styles, i = [], 0
+            while i < len(text):
+                k = key(fm[i])
+                j = i
+                while j < len(text) and key(fm[j]) == k:
+                    j += 1
+                styles.append([i, j, k[0], list(k[1]), k[2]])
+                i = j
+            out["styles"] = styles
+        return out
 
 
 class ConvertDialog(_Base):
