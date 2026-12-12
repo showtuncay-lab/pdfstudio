@@ -30,6 +30,7 @@ Sunucu -> istemci:
 """
 from __future__ import annotations
 
+import re
 import os
 from collections import OrderedDict
 
@@ -66,6 +67,16 @@ def find_textblock(page, x, y, pad=2.0):
     if not lines:
         return None
     bx0, by0, bx1, by1 = best["bbox"]
+    # Sadece madde isareti ("•\t", "1.", "-") iceren satirlar ayri bir span/satir olarak
+    # gelir; bunlari metne katma, sayfada oldugu gibi kalsin (balonun kendisi duzenlenmez).
+    marker = re.compile(r"^\s*(?:[\u2022\u00b7\u25aa\u25cf\u25a0\u2023\u2043\u25e6\-\u2013\u2014*]|\(?\d{1,3}[.)]|\(?[a-zA-Z][.)])?\s*$")
+    body = [ln for ln in lines if not marker.match("".join(s["text"] for s in ln["spans"]))]
+    if body and len(body) < len(lines):
+        lines = body
+        bx0 = min(ln["bbox"][0] for ln in lines)
+        by0 = min(ln["bbox"][1] for ln in lines)
+        bx1 = max(ln["bbox"][2] for ln in lines)
+        by1 = max(ln["bbox"][3] for ln in lines)
     width = max(1e-3, bx1 - bx0)
     # Blok birden fazla paragraf/madde iceriyorsa tiklanan paragrafi ayir:
     # kisa biten satirdan veya buyuk bosluktan sonra yeni paragraf baslar.
@@ -94,6 +105,58 @@ def find_textblock(page, x, y, pad=2.0):
         by1 = lines[-1]["bbox"][3]
         width = max(1e-3, bx1 - bx0)
         # tek satir paragrafta "kisa" olcutu anlamsiz: genislik kendisi
+    # Devam satiri ayri PDF blogu olarak gelebilir (ayni sol hiza, ayni boyut, kucuk bosluk,
+    # kucuk harfle devam): bunlari ayni paragrafa kat.
+    def _ltxt(ln):
+        return "".join(sp["text"] for sp in ln["spans"])
+
+    def _body(b):
+        return [ln for ln in b.get("lines", []) if _ltxt(ln).strip() and not marker.match(_ltxt(ln))]
+
+    others = [b for b in d["blocks"] if b.get("type") == 0 and b is not best and _body(b)]
+    merged = False
+    for _ in range(6):
+        sz0 = max((sp["size"] for sp in lines[-1]["spans"]), default=10)
+        t = _ltxt(lines[-1]).rstrip()
+        hit = None
+        if t and t[-1] not in ".:;!?":
+            for b in others:
+                f = _body(b)[0]
+                n = _ltxt(f).lstrip()
+                if (n and n[0].islower() and abs(f["bbox"][0] - lines[0]["bbox"][0]) <= 2
+                        and abs(max(sp["size"] for sp in f["spans"]) - sz0) < 0.6
+                        and -1 <= f["bbox"][1] - lines[-1]["bbox"][3] <= 1.2 * sz0):
+                    hit = b
+                    break
+        if hit is None:
+            break
+        lines = lines + _body(hit)
+        others.remove(hit)
+        merged = True
+    for _ in range(6):
+        n = _ltxt(lines[0]).lstrip()
+        sz0 = max((sp["size"] for sp in lines[0]["spans"]), default=10)
+        hit = None
+        if n and n[0].islower():
+            for b in others:
+                l = _body(b)[-1]
+                t = _ltxt(l).rstrip()
+                if (t and t[-1] not in ".:;!?" and abs(l["bbox"][0] - lines[0]["bbox"][0]) <= 2
+                        and abs(max(sp["size"] for sp in l["spans"]) - sz0) < 0.6
+                        and -1 <= lines[0]["bbox"][1] - l["bbox"][3] <= 1.2 * sz0):
+                    hit = b
+                    break
+        if hit is None:
+            break
+        lines = _body(hit) + lines
+        others.remove(hit)
+        merged = True
+    if merged:
+        bx0 = min(ln["bbox"][0] for ln in lines)
+        by0 = min(ln["bbox"][1] for ln in lines)
+        bx1 = max(ln["bbox"][2] for ln in lines)
+        by1 = max(ln["bbox"][3] for ln in lines)
+        width = max(1e-3, bx1 - bx0)
     parts = []
     for i, ln in enumerate(lines):
         t = "".join(s["text"] for s in ln["spans"]).rstrip()
