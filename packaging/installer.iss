@@ -1,13 +1,17 @@
 ; Inno Setup betigi: dist\PDFStudio klasorunden tek dosyalik kurulum (Setup.exe) uretir.
 ; Derleme: iscc packaging\installer.iss   (Inno Setup 6: https://jrsoftware.org/isinfo.php)
 #define AppName "PDF Studio"
-#define AppVersion "0.6.0"
+#ifndef AppVersion
+  #define AppVersion "0.6.0"
+#endif
 #define AppExe "PDFStudio.exe"
 
 [Setup]
 AppId={{6D1B2E43-5E0B-4B1B-9A53-7B7C1B6F0C11}
 AppName={#AppName}
 AppVersion={#AppVersion}
+AppPublisher=Tuncay (kişisel kullanım)
+VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 PrivilegesRequired=lowest

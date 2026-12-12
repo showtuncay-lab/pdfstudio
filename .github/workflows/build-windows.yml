@@ -12,16 +12,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - name: Surum numarasi
+        shell: bash
+        run: |
+          V="0.6.${{ github.run_number }}"
+          echo "APPVER=$V" >> $GITHUB_ENV
+          sed -i "s/^__version__ = .*/__version__ = '$V'/" src/pdfstudio/__init__.py
       - run: pip install -e ".[windows,dev]" pyinstaller
       - run: python -m pytest -q -x --maxfail=5
         continue-on-error: true      # Windows'ta cikan test hatalari kurulum dosyasini engellemesin; sonucu gor
         env: { QT_QPA_PLATFORM: offscreen }
       - run: pyinstaller packaging/pdfstudio.spec --noconfirm
       - run: choco install innosetup -y --no-progress
-      - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\installer.iss'
+      - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=$env:APPVER packaging\installer.iss'
+      - name: Tasinabilir surum (kurulum gerektirmez)
+        shell: pwsh
+        run: Compress-Archive -Path dist/PDFStudio -DestinationPath dist/PDFStudio-Tasinabilir.zip
       - uses: actions/upload-artifact@v4
         with: { name: PDFStudio-Kurulum, path: dist/PDFStudio-Kurulum.exe }
       - name: Releases sayfasina yukle (indirilebilir kurulum dosyasi)
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "build-${{ github.run_number }}" dist/PDFStudio-Kurulum.exe --title "PDF Studio build ${{ github.run_number }}" --notes "Windows kurulum dosyasi (otomatik derleme)."
+        run: gh release create "build-${{ github.run_number }}" dist/PDFStudio-Kurulum.exe dist/PDFStudio-Tasinabilir.zip --title "PDF Studio ${{ env.APPVER }}" --notes "Surum ${{ env.APPVER }}. Kurulum: PDFStudio-Kurulum.exe. Kurulumsuz: PDFStudio-Tasinabilir.zip (klasore cikar, PDFStudio.exe calistir)."

@@ -1026,7 +1026,8 @@ class MainWindow(QMainWindow):
     def about(self):
         QMessageBox.about(self, APP_NAME,
                           f"<b>{APP_NAME}</b> {__version__}<br>Hızlı, yerel PDF görüntüleyici/düzenleyici.<br>"
-                          "Aşama 1: sayfa düzenleme (döndür/sil/taşı/ekle, geri al), kaydet, birleştir, böl, küçült.")
+                          "Sayfa düzenleme, metin düzenleme, çeviri, dönüştürme, OCR ve güvenlik araçları.<br>"
+                          f"Sürüm: {__version__}")
 
     def closeEvent(self, ev):
         if not self._confirm_discard():
